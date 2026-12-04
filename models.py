@@ -1,8 +1,9 @@
 import typing
 import pandas
-import numpy
+import matplotlib.pyplot as plt
 
 import database
+import assets
 
 class PortfolioTracker:
     def __init__(self, excel_path: str) -> None:
@@ -11,8 +12,8 @@ class PortfolioTracker:
         self._accounts_data: typing.Optional[pandas.DataFrame] = None
         self._assets_data: typing.Optional[pandas.DataFrame] = None
 
-        self.holdings: pandas.DataFrame = pandas.DataFrame(columns=['quantity', 'average unit cost', 'cost'])
-        self.savings: pandas.DataFrame = pandas.DataFrame(columns=['account', 'cost', 'value'])
+        self.holdings: pandas.DataFrame = pandas.DataFrame(columns=['class', 'quantity', 'average unit cost', 'cost', 'value'])
+        self.savings: pandas.DataFrame = pandas.DataFrame(columns=['rate', 'cost', 'value'])
         self.realized: pandas.DataFrame = pandas.DataFrame(columns=['date', 'account', 'symbol', 'quantity', 'proceeds', 'cost', 'gain'])
         self.flows: pandas.DataFrame = pandas.DataFrame(columns=['date', 'account', 'amount'])
         self.cash: set[typing.Optional[float]] = set()
@@ -26,7 +27,7 @@ class PortfolioTracker:
         self._accounts_data = data.accounts_data
         self._assets_data = data.assets_data
 
-    def get_holdings(self) -> None :
+    def get_holdings(self) -> None:
         '''
         Calculates and updates the holdings portfolio DataFrame ("self.holdings").
 
@@ -59,11 +60,10 @@ class PortfolioTracker:
         '''
 
         # Initializing holdings rows from assets data
-
         try:
             assert self._assets_data is not None
             for _, asset in self._assets_data.iterrows():
-                new_asset_row: pandas.DataFrame = pandas.DataFrame([[0, None, 0]], columns=['quantity', 'average unit cost', 'cost'], index=[asset['symbol']])
+                new_asset_row: pandas.DataFrame = pandas.DataFrame([[asset['asset_class'], 0, None, 0, 0]], columns=['class', 'quantity', 'average unit cost', 'cost', 'value'], index=[asset['symbol']])
                 self.holdings = pandas.concat([self.holdings, new_asset_row])
         
         except AssertionError:
@@ -111,20 +111,114 @@ class PortfolioTracker:
                     elif tx_type == 'SPLIT':
                         self.holdings.loc[tx_symbol, ['quantity']] += tx_quantity
 
-            # Iterating through assets in the portfolio to calculate the average unit cost
+            # Iterating through assets in the portfolio to calculate the average unit cost and the value at the previous close
             for symbol, holding in self.holdings.iterrows():
+
+                # Calculating the average unit cost
                 if holding['quantity'] > 0:
                     self.holdings.loc[symbol, ['average unit cost']] = holding['cost'] / holding['quantity']
                 else:
                     self.holdings.loc[symbol, ['average unit cost']] = 0
+
+                # Calculating value at the previous cost
+                self.holdings.loc[symbol, ['value']] = holding['quantity'] * assets.Asset(str(symbol)).get_price()
     
         except AssertionError:
             print('Error: Transactions data is not loaded. Please load the data first using the "load_data" method.')
             return
+
+    def get_savings(self) -> None:
+        '''
+        Saving accounts : PEL, LIVRET_A, LIVRET_JEUNE
+        '''
+
+        # Initializing savings rows from accounts data
+        try:
+            assert self._accounts_data is not None
+            for _, account in self._accounts_data.iterrows():
+                if account['type'] == 'SAVINGS':
+                    new_saving_row: pandas.DataFrame = pandas.DataFrame([[account['rate'], 0, 0]], columns=['rate', 'cost', 'value'], index=[account['account']])
+                    self.savings = pandas.concat([self.savings, new_saving_row])
+
+        except AssertionError:
+            print('Error: Accounts data is not loaded. Please load the data first using the "load_data" method.')
+            return
+
+        # Iterating through transactions to update the quantity and cost columns of the portfolio
+        try:
+            assert self._transactions_data is not None
+            for _, transaction in self._transactions_data.iterrows():
+                tx_account: str = transaction['account']
+
+                # Discriminazing between cash & liquid savings contained in savings and market assets (with no symbols in self._transactions_data)
+                if tx_account in self.savings.index:
+
+                    tx_type: str = transaction['type']
+                    tx_amount: float = transaction['amount']
+
+                    # Managing different types of transactions allowed for savings (DEPOSIT, WITHDRAW, INTEREST)
+                    if tx_type == 'DEPOSIT':
+                        self.savings.loc[tx_account, ['value']] += tx_amount
+                        self.savings.loc[tx_account, ['cost']] += tx_amount
+
+                    if tx_type == 'WITHDRAW':
+                        self.savings.loc[tx_account, ['value']] -= tx_amount
+                        self.savings.loc[tx_account, ['cost']] -= tx_amount
+
+                    if tx_type == 'INTEREST':
+                        self.savings.loc[tx_account, ['value']] += tx_amount
+        
+        except AssertionError:
+            print('Error: Transactions data is not loaded. Please load the data first using the "load_data" method.')
+            return
+
+    def get_total_savings(self) -> float:
+        return sum(self.savings['value'])
+
+    def plot_holdings_weights(self) -> None:
+            '''
+            
+            '''
+    
+            cleaned_holdings: pandas.DataFrame = pandas.DataFrame(self.holdings['value'], index=self.holdings.index)
+    
+            plt.figure()
+            plt.pie(list(cleaned_holdings['value']), labels=list(cleaned_holdings.index))
+
+    def plot_savings_weights(self) -> None:
+            '''
+            
+            '''
+    
+            cleaned_savings: pandas.DataFrame = pandas.DataFrame(self.savings['value'], index=self.savings.index)
+    
+            plt.figure()
+            plt.pie(list(cleaned_savings['value']), labels=list(cleaned_savings.index))
+
+    def plot_portfolio_weights_by_class(self) -> None:
+        portfolio_values_by_class: pandas.DataFrame = pandas.DataFrame([[self.get_total_savings()]], columns=['value'], index=['SAVINGS'])
+
+        for _, asset in self.holdings.iterrows():
+            if not asset['class'] in portfolio_values_by_class.index:
+                new_class_row: pandas.DataFrame = pandas.DataFrame([[asset['value']]], columns=['value'], index=[asset['class']])
+                portfolio_values_by_class = pandas.concat([portfolio_values_by_class, new_class_row])
+            else:
+                portfolio_values_by_class.loc[asset['class'], ['value']] += asset['value']
+
+        plt.figure()
+        plt.pie(list(portfolio_values_by_class['value']), labels=list(portfolio_values_by_class.index))
+
+    def visualize_plots(self) -> None:
+        plt.show()
 
 if __name__ == '__main__':
     portfolio = PortfolioTracker('transaction_journal_example.xlsx')
 
     portfolio.load_data()
     portfolio.get_holdings()
-    print(portfolio.holdings)
+    portfolio.get_savings()
+    portfolio.plot_savings_weights()
+    portfolio.plot_holdings_weights()
+    portfolio.plot_portfolio_weights_by_class()
+
+    portfolio.visualize_plots()

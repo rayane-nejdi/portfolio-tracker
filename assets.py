@@ -3,22 +3,16 @@ import yfinance
 import pandas
 
 class Asset:
-    def __init__(self, ticker: str, period: str):
+    def __init__(self, ticker: str, ):
         self.ticker = yfinance.Ticker(ticker)
-        self.period = period
 
-        self.informations: typing.Optional[dict] = None
-        self.historic_data: typing.Optional[pandas.DataFrame] = None
+        self._informations: typing.Optional[dict[str, typing.Any]] = self.ticker.info #type: ignore
 
-    def fetch_informations(self) -> None:
-        self.informations = self.ticker.info
-
-    def fetch_historic_data(self) -> None:
-        self.historic_data = self.ticker.history(period=self.period)
+    def get_price(self) -> float:
+        return self._informations['previousClose'] # type: ignore
 
 # ======= TESTING =======
 if __name__ == '__main__':
-    ticker = "AAPL"
-    asset = Asset(ticker, "7d")
-    asset.fetch_historic_data()
-    print(asset.historic_data)
+    ticker = "BTC-EUR"
+    asset = Asset(ticker)
+    print(asset.get_price())
